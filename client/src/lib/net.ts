@@ -37,7 +37,8 @@ export function fail(error: ErrorCode, rule?: Rule) { sfx.error(); toast({ error
 // ---------------------------------------------------------------- socket
 
 const socket: Socket<ServerToClient, ClientToServer> = io(API || undefined, {
-  autoConnect: false, transports: ['websocket', 'polling'], reconnectionDelay: 400, reconnectionDelayMax: 3000,
+  // Polling first, then an upgrade: some school and office networks block WebSockets
+  autoConnect: false, transports: ['polling', 'websocket'], reconnectionDelay: 400, reconnectionDelayMax: 3000,
 });
 
 /** Server clock minus phone clock, taken from the fastest of a few round trips. */
