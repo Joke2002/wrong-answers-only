@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: wrong-answers-only
+    runtime: node
+    plan: free
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm run start:prod
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY
+        value: "1"
+      - key: DATABASE_URL
+        fromDatabase: { name: wrong-answers-db, property: connectionString }
+      - key: ADMIN_SECRET
+        generateValue: true
+      - key: ADMIN_PASSWORD
+        sync: false
+databases:
+  - name: wrong-answers-db
+    plan: free

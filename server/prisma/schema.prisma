@@ -1,0 +1,202 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Language {
+  ky
+  ru
+  en
+}
+
+enum GameMode {
+  CLASSIC
+  ALIEN
+  ROBOT
+  VILLAIN
+  NO_CONTEXT
+  DOUBLE_TROUBLE
+  SPEED
+  SECRET_RULE
+}
+
+enum RoomStatus {
+  WAITING_FOR_PLAYERS
+  READY
+  QUESTION_REVEAL
+  ANSWER_SUBMISSION
+  ANSWER_REVEAL
+  VOTING
+  RESULTS
+  NEXT_ROUND
+  GAME_FINISHED
+  CLOSED
+}
+
+enum ChaosEventType {
+  DOUBLE_POINTS
+  WORD_RESTRICTION
+  BACKWARDS
+  NO_ENGLISH
+  ONE_WORD
+  SECRET_DUO
+  CHAOS_BONUS
+}
+
+enum AchievementType {
+  FUNNIEST_PLAYER
+  MOST_CREATIVE
+  MOST_UNEXPECTED
+  COMEDY_MASTER
+  CROWD_FAVORITE
+  MOST_CONSISTENT
+}
+
+/// A nickname and an avatar. No e-mail, phone, IP or device data is stored.
+model User {
+  id        String       @id @default(uuid())
+  nickname  String       @db.VarChar(16)
+  avatar    String       @db.VarChar(16)
+  createdAt DateTime     @default(now())
+  players   RoomPlayer[]
+}
+
+model GameRoom {
+  id           String        @id @default(uuid())
+  roomCode     String        @unique @db.Char(6)
+  /// RoomPlayer.id of the current host
+  hostId       String?       @unique
+  host         RoomPlayer?   @relation("RoomHost", fields: [hostId], references: [id], onDelete: SetNull)
+  status       RoomStatus    @default(WAITING_FOR_PLAYERS)
+  language     Language
+  gameMode     GameMode
+  currentRound Int           @default(0)
+  totalRounds  Int
+  maxPlayers   Int           @default(20)
+  createdAt    DateTime      @default(now())
+  expiresAt    DateTime
+  players      RoomPlayer[]  @relation("RoomPlayers")
+  rounds       GameRound[]
+  achievements Achievement[]
+
+  @@index([expiresAt])
+}
+
+model RoomPlayer {
+  id               String        @id @default(uuid())
+  roomId           String
+  room             GameRoom      @relation("RoomPlayers", fields: [roomId], references: [id], onDelete: Cascade)
+  userId           String
+  user             User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessionTokenHash String        @unique @db.Char(64)
+  score            Int           @default(0)
+  isReady          Boolean       @default(false)
+  isConnected      Boolean       @default(true)
+  joinedAt         DateTime      @default(now())
+  hostOf           GameRoom?     @relation("RoomHost")
+  answers          Answer[]
+  votes            Vote[]
+  achievements     Achievement[]
+
+  @@unique([roomId, userId])
+}
+
+model Question {
+  id         String      @id @default(uuid())
+  /// Links the translations of one question
+  groupKey   String      @db.VarChar(64)
+  text       String      @db.VarChar(240)
+  language   Language
+  category   String      @db.VarChar(32)
+  difficulty Int         @default(1)
+  /// Empty means the question suits every mode
+  modes      GameMode[]
+  isActive   Boolean     @default(true)
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+  rounds     GameRound[]
+
+  @@unique([groupKey, language])
+  @@index([language, isActive, category])
+}
+
+model GameRound {
+  id          String      @id @default(uuid())
+  roomId      String
+  room        GameRoom    @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  questionId  String?
+  question    Question?   @relation(fields: [questionId], references: [id], onDelete: SetNull)
+  /// Grows with every rematch in the same room
+  gameNumber  Int
+  roundNumber Int
+  status      RoomStatus
+  startedAt   DateTime    @default(now())
+  endedAt     DateTime?
+  answers     Answer[]
+  votes       Vote[]
+  chaosEvent  ChaosEvent?
+
+  @@unique([roomId, gameNumber, roundNumber])
+  @@index([questionId])
+}
+
+model Answer {
+  id                 String     @id @default(uuid())
+  roundId            String
+  round              GameRound  @relation(fields: [roundId], references: [id], onDelete: Cascade)
+  playerId           String
+  player             RoomPlayer @relation(fields: [playerId], references: [id], onDelete: Cascade)
+  /// 0, or 0 and 1 in Double Trouble
+  slot               Int        @default(0)
+  text               String     @db.VarChar(200)
+  anonymousDisplayId String?    @db.VarChar(4)
+  submittedAt        DateTime   @default(now())
+  votes              Vote[]
+
+  @@unique([roundId, playerId, slot])
+  @@unique([id, roundId])
+  @@index([playerId])
+}
+
+model Vote {
+  id        String     @id @default(uuid())
+  roundId   String
+  round     GameRound  @relation(fields: [roundId], references: [id], onDelete: Cascade)
+  voterId   String
+  voter     RoomPlayer @relation(fields: [voterId], references: [id], onDelete: Cascade)
+  answerId  String
+  /// Composite key: a vote can only point at an answer of the same round
+  answer    Answer     @relation(fields: [answerId, roundId], references: [id, roundId], onDelete: Cascade)
+  createdAt DateTime   @default(now())
+
+  /// One vote per player per round
+  @@unique([roundId, voterId])
+  @@index([answerId])
+  @@index([voterId])
+}
+
+model ChaosEvent {
+  id        String         @id @default(uuid())
+  roundId   String         @unique
+  round     GameRound      @relation(fields: [roundId], references: [id], onDelete: Cascade)
+  eventType ChaosEventType
+  eventData Json
+}
+
+model Achievement {
+  id         String          @id @default(uuid())
+  playerId   String
+  player     RoomPlayer      @relation(fields: [playerId], references: [id], onDelete: Cascade)
+  roomId     String
+  room       GameRoom        @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  gameNumber Int
+  type       AchievementType
+  createdAt  DateTime        @default(now())
+
+  @@unique([roomId, gameNumber, playerId, type])
+  @@index([playerId])
+}

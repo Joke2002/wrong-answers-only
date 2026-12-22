@@ -1,0 +1,79 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Rubik Variable', system-ui, sans-serif;
+  --font-hand: 'Shantell Sans Variable', 'Rubik Variable', cursive;
+  --color-purple: #3b12a8;
+  --color-violet: #7c3aff;
+  --color-yellow: #ffd21f;
+  --color-coral: #ff6b57;
+  --color-cyan: #27e0ee;
+  --color-navy: #170b3f;
+  --color-slip: #ffffff;
+}
+
+@layer base {
+  :root { --app-h: 100dvh; }
+  html { background: var(--color-purple); -webkit-text-size-adjust: 100%; }
+  body { margin: 0; font-family: var(--font-sans); color: white; overscroll-behavior: none; overflow-x: clip; -webkit-tap-highlight-color: transparent; }
+  button, input, textarea, select { font: inherit; color: inherit; }
+  button { cursor: pointer; touch-action: manipulation; }
+  :focus-visible { outline: 4px solid var(--color-cyan); outline-offset: 3px; }
+  .on-light :focus-visible { outline-color: var(--color-violet); }
+  h1, h2, h3 { text-wrap: balance; }
+}
+
+@layer components {
+  .screen {
+    min-height: var(--app-h);
+    display: flex; flex-direction: column;
+    width: 100%; max-width: 30rem; margin-inline: auto;
+    padding: max(1rem, env(safe-area-inset-top)) 1.15rem max(1.15rem, env(safe-area-inset-bottom));
+  }
+  /* A chunky key: the darker edge disappears when it is pressed */
+  .btn {
+    --c: var(--color-yellow); --edge: #c79a00; --ink: var(--color-navy);
+    display: flex; align-items: center; justify-content: center; gap: .6rem;
+    width: 100%; min-height: 3.6rem; padding: .7rem 1.2rem .8rem;
+    border-radius: 1.25rem; background: var(--c); color: var(--ink);
+    font-weight: 800; font-size: 1.15rem; line-height: 1.15; text-align: center;
+    box-shadow: 0 .4rem 0 var(--edge); transition: transform .08s, box-shadow .08s;
+  }
+  .btn:active:not(:disabled) { transform: translateY(.34rem); box-shadow: 0 .06rem 0 var(--edge); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .btn-coral { --c: var(--color-coral); --edge: #b93527; }
+  .btn-cyan { --c: var(--color-cyan); --edge: #0b98a4; }
+  .btn-violet { --c: var(--color-violet); --edge: #4c13bd; --ink: white; }
+  .btn-navy { --c: var(--color-navy); --edge: #05010f; --ink: white; }
+  .btn-white { --c: white; --edge: #bdb0e6; }
+  .btn-sm { min-height: 2.9rem; font-size: 1rem; width: auto; border-radius: 1rem; box-shadow: 0 .28rem 0 var(--edge); }
+
+  .icon-btn { display: grid; place-items: center; width: 2.9rem; height: 2.9rem; border-radius: 1rem; background: rgb(255 255 255 / .16); font-size: 1.25rem; flex: none; }
+  .on-light .icon-btn { background: rgb(23 11 63 / .12); }
+
+  .field { width: 100%; min-height: 3.5rem; border-radius: 1.1rem; background: white; color: var(--color-navy); padding: .7rem 1rem; font-size: 1.15rem; font-weight: 600; border: 0; }
+  .field::placeholder { color: #8d82b3; font-weight: 500; }
+
+  .panel { border-radius: 1.5rem; background: rgb(23 11 63 / .38); padding: 1rem; }
+  .on-light .panel { background: rgb(255 255 255 / .5); }
+
+  /* Answers are always handwritten on a white slip */
+  .slip {
+    background: white; color: var(--color-navy); font-family: var(--font-hand); font-weight: 600;
+    border-radius: .5rem 1.6rem .7rem 1.4rem / 1.3rem .6rem 1.5rem .7rem;
+    overflow-wrap: anywhere;
+  }
+  .slip:focus-within { outline: 5px solid var(--color-violet); }
+  .chip { border-radius: .9rem; padding: .55rem .85rem; font-weight: 700; background: rgb(255 255 255 / .14); min-height: 2.75rem; }
+  .chip[aria-pressed='true'], .chip[aria-checked='true'] { background: var(--color-yellow); color: var(--color-navy); }
+}
+
+@keyframes wobble { 0%, 100% { transform: rotate(-3deg) } 50% { transform: rotate(3deg) } }
+@keyframes hop { 0%, 100% { transform: translateY(0) } 40% { transform: translateY(-9%) } }
+@keyframes blink { 0%, 93%, 100% { transform: scaleY(1) } 96% { transform: scaleY(.1) } }
+.wobble { animation: wobble 1.6s ease-in-out infinite; transform-origin: 50% 90%; }
+.hop { animation: hop .7s ease-in-out infinite; }
+.blink { animation: blink 4.2s infinite; transform-box: fill-box; transform-origin: center; }
+@media (prefers-reduced-motion: reduce) {
+  .wobble, .hop, .blink { animation: none; }
+}
