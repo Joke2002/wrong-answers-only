@@ -6,7 +6,7 @@ import { Mascot } from '../components/Mascot.tsx';
 import { SoundButton, TopBar } from '../components/ui.tsx';
 import { LANG_NAMES, useT } from '../lib/i18n.ts';
 import { actions, useStore } from '../lib/net.ts';
-import { setPrefs, usePrefs } from '../lib/prefs.ts';
+import { defaultSettings, setPrefs, usePrefs } from '../lib/prefs.ts';
 import { go } from '../lib/router.ts';
 import { sfx } from '../lib/sound.ts';
 
@@ -92,7 +92,7 @@ export function Create() {
   const t = useT();
   const prefs = usePrefs();
   const [busy, setBusy] = useState(false);
-  const settings: Settings = prefs.settings ?? { language: prefs.lang, mode: 'CLASSIC', rounds: 5, chaosEvents: true, answerSeconds: 20 };
+  const settings: Settings = { ...defaultSettings(prefs.lang), ...prefs.settings };
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);

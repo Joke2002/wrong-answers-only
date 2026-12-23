@@ -1,0 +1,2 @@
+-- AlterEnum
+ALTER TYPE "RoomStatus" ADD VALUE 'GUESS_AUTHOR' BEFORE 'RESULTS';

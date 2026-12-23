@@ -2,7 +2,7 @@ import type { Server as HttpServer } from 'node:http';
 import { Server, type Socket } from 'socket.io';
 import { z } from 'zod';
 import {
-  ANSWER_SECONDS, AVATARS, LANGS, MAX_ROUNDS, MIN_ROUNDS, MODES, NICK_MAX,
+  ANSWER_SECONDS, AVATARS, LANGS, MAX_ROUNDS, MIN_ROUNDS, MODES, NICK_MAX, OWN_QUESTION_MAX_LENGTH, REACTIONS, THEME_NAMES,
   type Ack, type ClientToServer, type ServerToClient,
 } from '../../../shared/protocol.ts';
 import type { Config } from '../config.ts';
@@ -19,6 +19,9 @@ const settings = z.object({
   rounds: z.number().int().min(MIN_ROUNDS).max(MAX_ROUNDS),
   chaosEvents: z.boolean(),
   answerSeconds: z.number().refine((n) => (ANSWER_SECONDS as readonly number[]).includes(n)),
+  // Defaults keep phones with yesterday's page working
+  theme: z.enum(THEME_NAMES).default('MIX'),
+  guessAuthor: z.boolean().default(true),
 });
 const nothing = z.null();
 
@@ -52,6 +55,7 @@ export function attachSockets(http: HttpServer, config: Config, deps: Omit<RoomD
 
   // A whole classroom can share one IP address, so per-address limits are roomy.
   const perSocket = new RateLimiter(40, 10);
+  const taps = new RateLimiter(12, 4);
   const creations = new RateLimiter(20, 300);
   const badCodes = new RateLimiter(40, 300);
   const ipOf = (s: GameSocket) => {
@@ -163,6 +167,15 @@ export function attachSockets(http: HttpServer, config: Config, deps: Omit<RoomD
     on('play_again', nothing, () => { const s = session(); s.room.playAgain(s.playerId); return undefined; });
     on('submit_answer', z.object({ texts: z.array(z.string().max(400)).min(1).max(2) }), (d) => { const s = session(); s.room.submit(s.playerId, d.texts); return undefined; });
     on('submit_vote', z.object({ answerId: z.uuid() }), (d) => { const s = session(); s.room.vote(s.playerId, d.answerId); return undefined; });
+    on('submit_guess', z.object({ playerId: z.uuid() }), (d) => { const s = session(); s.room.guess(s.playerId, d.playerId); return undefined; });
+    on('add_question', z.object({ text: z.string().max(OWN_QUESTION_MAX_LENGTH * 2) }), (d) => { const s = session(); s.room.addQuestion(s.playerId, d.text); return undefined; });
+    on('remove_question', z.object({ id: z.uuid() }), (d) => { const s = session(); s.room.removeQuestion(s.playerId, d.id); return undefined; });
+    socket.on('react', (raw) => {
+      const d = z.object({ emoji: z.enum(REACTIONS) }).safeParse(raw);
+      const s = socket.data.session;
+      if (!d.success || !s || s.room.closed || (config.rateLimits && !taps.take(socket.id))) return;
+      s.room.react(s.playerId, d.data.emoji);
+    });
     on('kick_player', z.object({ playerId: z.uuid() }), (d) => {
       const s = session();
       s.room.kick(s.playerId, d.playerId);

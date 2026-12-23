@@ -11,6 +11,10 @@ export interface Prefs {
   stats: { games: number; crowns: number; roundWins: number; votes: number; bestScore: number; last: string };
 }
 
+export const defaultSettings = (lang: Lang): Settings => ({
+  language: lang, mode: 'CLASSIC', rounds: 5, chaosEvents: true, answerSeconds: 20, theme: 'MIX', guessAuthor: true,
+});
+
 const KEY = 'wao:prefs';
 export const read = <T,>(key: string): T | null => {
   try { return JSON.parse(localStorage.getItem(key) ?? 'null') as T | null; } catch { return null; }

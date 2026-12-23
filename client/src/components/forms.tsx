@@ -1,6 +1,6 @@
 import { useId } from 'react';
 import {
-  ANSWER_SECONDS, AVATARS, LANGS, MAX_ROUNDS, MIN_ROUNDS, MODES, NICK_MAX, type Mode, type Settings,
+  ANSWER_SECONDS, AVATARS, LANGS, MAX_ROUNDS, MIN_ROUNDS, MODES, NICK_MAX, THEME_NAMES, type Mode, type Settings,
 } from '../../../shared/protocol.ts';
 import { LANG_NAMES, useT } from '../lib/i18n.ts';
 import { Avatar } from './ui.tsx';
@@ -50,6 +50,17 @@ const Chips = <V extends string | number>({ label, value, options, onPick }: {
   </fieldset>
 );
 
+function Toggle({ on, title, hint, onChange }: { on: boolean; title: string; hint: string; onChange: (on: boolean) => void }) {
+  return (
+    <button type="button" role="switch" aria-checked={on} onClick={() => onChange(!on)} className="flex w-full items-center gap-3 rounded-2xl bg-white/12 p-3.5 text-left">
+      <span className="flex-1"><b className="block text-lg">{title}</b><span className="text-white/85">{hint}</span></span>
+      <span className={`flex h-9 w-16 flex-none items-center rounded-full p-1 transition-colors ${on ? 'bg-yellow' : 'bg-navy/60'}`}>
+        <span className={`h-7 w-7 rounded-full transition-transform ${on ? 'translate-x-7 bg-navy' : 'bg-white'}`} />
+      </span>
+    </button>
+  );
+}
+
 export function SettingsFields({ value, onChange }: { value: Settings; onChange: (s: Settings) => void }) {
   const t = useT();
   const set = (p: Partial<Settings>) => onChange({ ...value, ...p });
@@ -68,6 +79,7 @@ export function SettingsFields({ value, onChange }: { value: Settings; onChange:
         </div>
         <p className="mt-2 min-h-12 text-base text-white/85" aria-live="polite">{t(`modeh_${value.mode}`)}</p>
       </fieldset>
+      <Chips label={t('theme')} value={value.theme} options={THEME_NAMES.map((v) => ({ v, text: t(`theme_${v}`) }))} onPick={(theme) => set({ theme })} />
       <Chips label={t('language')} value={value.language} options={LANGS.map((v) => ({ v, text: LANG_NAMES[v] }))} onPick={(language) => set({ language })} />
       <div className="flex items-center justify-between gap-3">
         <span id={id} className="text-lg font-bold">{t('rounds')}</span>
@@ -80,13 +92,8 @@ export function SettingsFields({ value, onChange }: { value: Settings; onChange:
       {value.mode !== 'SPEED' && (
         <Chips label={t('answer_time')} value={value.answerSeconds} options={ANSWER_SECONDS.map((v) => ({ v, text: t('seconds', { n: v }) }))} onPick={(answerSeconds) => set({ answerSeconds })} />
       )}
-      <button type="button" role="switch" aria-checked={value.chaosEvents} onClick={() => set({ chaosEvents: !value.chaosEvents })}
-        className="flex w-full items-center gap-3 rounded-2xl bg-white/12 p-3.5 text-left">
-        <span className="flex-1"><b className="block text-lg">{t('chaos_on')}</b><span className="text-white/85">{t('chaos_hint')}</span></span>
-        <span className={`flex h-9 w-16 flex-none items-center rounded-full p-1 transition-colors ${value.chaosEvents ? 'bg-yellow' : 'bg-navy/60'}`}>
-          <span className={`h-7 w-7 rounded-full transition-transform ${value.chaosEvents ? 'translate-x-7 bg-navy' : 'bg-white'}`} />
-        </span>
-      </button>
+      <Toggle on={value.guessAuthor} title={t('guess_on')} hint={t('guess_hint')} onChange={(guessAuthor) => set({ guessAuthor })} />
+      <Toggle on={value.chaosEvents} title={t('chaos_on')} hint={t('chaos_hint')} onChange={(chaosEvents) => set({ chaosEvents })} />
     </>
   );
 }

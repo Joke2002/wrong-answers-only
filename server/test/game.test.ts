@@ -266,7 +266,7 @@ describe('chaos events', () => {
   async function forced(type: ChaosType, run: (phones: Phone[], s: TestServer) => Promise<void>) {
     const s = await startServer({ eventChance: 1, timeScale: 0.02 });
     try {
-      for (let attempt = 0; attempt < 30; attempt++) {
+      for (let attempt = 0; attempt < 90; attempt++) {
         const { phones, host } = await table(s, 4, { language: 'ky', chaosEvents: true });
         await host.must('start_game');
         await host.phase('NEXT_ROUND', 1);
@@ -434,5 +434,127 @@ describe('admin API', () => {
     const { items } = await (await call('/questions', {}, token)).json() as { items: { id: string; text: string }[] };
     for (const i of items.filter((x) => x.text.includes(String(stamp)))) assert.equal((await call(`/questions/${i.id}`, { method: 'DELETE' }, token)).status, 204);
     assert.equal((await call(`/questions/${q.id}`, { method: 'DELETE' }, token)).status, 404);
+  });
+});
+
+describe('who wrote it, reactions, own questions, themes', () => {
+  const toGuess = async (guessers: number) => {
+    const { phones, host } = await table(server, 4, { guessAuthor: true });
+    await host.must('start_game');
+    await Promise.all(phones.map((p) => p.phase('ANSWER_SUBMISSION')));
+    for (const p of phones.slice(0, guessers)) await p.must('submit_answer', { texts: [`by ${p.name}`] });
+    return phones as [Phone, Phone, Phone, Phone];
+  };
+  const crown = async ([a, b, c, d]: [Phone, Phone, Phone, Phone]) => {
+    await Promise.all([a, b, c, d].map((p) => p.phase('VOTING')));
+    const target = by(b, 'by Player1').id;
+    for (const p of [b, c, d]) await p.vote(target);
+    await a.vote(by(a, 'by Player2').id);
+  };
+
+  test('right guesses earn 20, the author stays hidden and cannot profit from a decoy', async () => {
+    const phones = await toGuess(4);
+    const [a, b, c, d] = phones;
+    await crown(phones);
+    await Promise.all(phones.map((p) => p.phase('GUESS_AUTHOR')));
+    assert.equal(a.state.guess!.mine, true);
+    for (const p of phones) {
+      assert.equal(p.state.guess!.text, 'by Player1');
+      assert.equal(p.state.guess!.candidateIds.length, 3);
+      assert.ok(!p.state.guess!.candidateIds.includes(p.state.meId));
+      assert.ok(!JSON.stringify(p.events.filter((e) => e.name === 'guess_started')).includes('authorId'));
+    }
+    const author = a.state.meId;
+    assert.equal(err(await b.send('submit_guess', { playerId: b.state.meId })), 'BAD_REQUEST');
+    assert.equal(err(await b.send('submit_guess', { playerId: author })), 'OK');
+    assert.equal(err(await b.send('submit_guess', { playerId: author })), 'ALREADY_GUESSED');
+    await c.must('submit_guess', { playerId: b.state.meId });
+    await d.must('submit_guess', { playerId: author });
+    await a.must('submit_guess', { playerId: b.state.meId });
+    await b.phase('RESULTS');
+    const r = b.state.results!;
+    assert.deepEqual([...r.guess!.correctIds].sort(), [b.state.meId, d.state.meId].sort());
+    assert.equal(r.guess!.uncaught, false);
+    assert.deepEqual([a, b, c, d].map((p) => r.gains[p.state.meId] ?? 0), [100, 80, 0, 20]);
+  });
+
+  test('an author nobody finds earns 50; idle players only cost time', async () => {
+    const phones = await toGuess(4);
+    const [a, b, c] = phones;
+    await crown(phones);
+    await b.phase('GUESS_AUTHOR');
+    await b.must('submit_guess', { playerId: c.state.meId });
+    await a.phase('RESULTS');
+    assert.equal(a.state.results!.guess!.uncaught, true);
+    assert.equal(a.state.results!.gains[a.state.meId], 150);
+  });
+
+  test('two authors: no guessing', async () => {
+    const phones = await toGuess(2);
+    const [a, b] = phones;
+    await b.phase('VOTING');
+    await b.vote(by(b, 'by Player1').id);
+    await a.phase('RESULTS');
+    assert.equal(a.state.results!.guess, null);
+  });
+
+  test('reactions are pooled, nameless and ignored outside the show', async () => {
+    const phones = await toGuess(3);
+    const [a, b, , d] = phones;
+    a.socket.emit('react', { emoji: '😂' });
+    await a.must('request_game_state');
+    await d.must('submit_answer', { texts: ['last one'] });
+    await a.phase('ANSWER_REVEAL');
+    for (let i = 0; i < 3; i++) a.socket.emit('react', { emoji: '🍅' });
+    a.socket.emit('react', { emoji: '<b>' as never });
+    await b.until((p) => p.events.some((e) => e.name === 'reactions'), 'reactions');
+    const all = b.events.filter((e) => e.name === 'reactions').map((e) => e.data as Record<string, number>);
+    assert.deepEqual([...new Set(all.flatMap((x) => Object.keys(x)))], ['🍅']);
+    assert.equal(all.reduce((n, x) => n + x['🍅']!, 0), 3);
+  });
+
+  test('own questions: limits, moderation, privacy, and they really get asked', async () => {
+    const { phones, host } = await table(server, 4);
+    const [, b, c] = phones as [Phone, Phone, Phone, Phone];
+    const add = async (p: Phone, text: string) => err(await p.send('add_question', { text }));
+    assert.equal(await add(b, 'hm'), 'QUESTION_BAD');
+    assert.equal(await add(b, 'what the fuck is this?'), 'QUESTION_BAD');
+    assert.equal(await add(b, 'see www.spam.com now?'), 'QUESTION_BAD');
+    assert.equal(await add(b, 'Own question one?'), 'OK');
+    assert.equal(await add(c, 'own question ONE?'), 'QUESTION_BAD');
+    assert.equal(await add(b, 'Own question two?'), 'OK');
+    assert.equal(await add(b, 'Own question three?'), 'QUESTION_LIMIT');
+    assert.equal(await add(c, 'Own question bad?'), 'OK');
+    await host.until((p) => p.state.ownQuestions.total === 3);
+    assert.equal(host.state.ownQuestions.all!.length, 3);
+    assert.equal(c.state.ownQuestions.all, null);
+    assert.ok(!JSON.stringify(c.events).includes('Own question two?'));
+    const target = host.state.ownQuestions.all!.find((q) => q.text.includes('bad'))!.id;
+    assert.equal(err(await b.send('remove_question', { id: target })), 'BAD_REQUEST');
+    await host.must('remove_question', { id: target });
+    await host.must('start_game');
+    const seen: string[] = [];
+    for (let r = 1; r <= 5; r++) {
+      await host.phase('QUESTION_REVEAL', r);
+      if (host.state.question!.fromRoom) seen.push(host.state.question!.text);
+      for (const p of phones) await p.phase('ANSWER_SUBMISSION', r);
+      await host.phase('RESULTS', r);
+    }
+    assert.deepEqual(seen.sort(), ['Own question one?', 'Own question two?']);
+    if (server.recorder) { await server.recorder.flush(); assert.equal(server.recorder.failures, 0); }
+  });
+
+  test('themes draw only from their categories; New Year stays out of the mix', () => {
+    const draw = (theme: 'MIX' | 'NEW_YEAR' | 'STUDENT') => {
+      const used = new Set<string>();
+      return Array.from({ length: 60 }, () => {
+        const q = server.library.next({ language: 'ky', mode: 'CLASSIC', rounds: 5, chaosEvents: true, answerSeconds: 20, guessAuthor: true, theme }, used, null)!;
+        used.add(q.groupKey);
+        return q.category;
+      });
+    };
+    assert.ok(draw('NEW_YEAR').every((c) => c === 'newyear'));
+    assert.ok(!draw('MIX').includes('newyear'));
+    assert.ok(draw('STUDENT').every((c) => ['school', 'social', 'technology', 'relationships'].includes(c)));
   });
 });

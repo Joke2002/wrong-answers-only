@@ -45,6 +45,7 @@ const PROPS: Record<Category, string[]> = {
   food: ['🥟', '🍕', '🧅', '🧀', '🌶️', '🥦'], absurd: ['🛸', '🫖', '🌙', '🥄', '🧲', '🩴'],
   superpowers: ['🦸', '⚡', '🧲', '💥', '🦹', '🔮'], fantasy: ['🐉', '🧙', '🏰', '🧞', '👻', '🪄'],
   social: ['🎉', '💬', '🥂', '📸', '👋', '🎂'], random: ['🎲', '🗿', '🌋', '🪂', '🎻', '🧭'],
+  newyear: ['🎄', '🎁', '⛄', '🍊', '🎆', '🦌'],
 };
 const MOODS: Mood[] = ['think', 'shock', 'sly', 'idle', 'cool'];
 

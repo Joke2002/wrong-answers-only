@@ -1,12 +1,13 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import {
-  ANSWER_MAX, DUO_BONUS_POINTS, MAX_PLAYERS, MIN_PLAYERS, firstBrokenRule,
-  type AnswerView, type Category, type ChaosType, type ChaosView, type ErrorCode, type FinalResults, type LeaderboardRow,
-  type Phase, type PlayerView, type RoomView, type RoundResults, type Rule, type ServerToClient, type Settings,
+  ANSWER_MAX, DUO_BONUS_POINTS, GUESS_MIN_AUTHORS, GUESS_POINTS, MAX_PLAYERS, MIN_PLAYERS, OWN_QUESTIONS_MAX,
+  OWN_QUESTION_MAX_LENGTH, OWN_QUESTION_MIN_LENGTH, UNCAUGHT_POINTS, firstBrokenRule,
+  type AnswerView, type Category, type ChaosType, type ChaosView, type ErrorCode, type FinalResults, type GuessView, type LeaderboardRow,
+  type Phase, type PlayerView, type Reaction, type RoomView, type RoundResults, type Rule, type ServerToClient, type Settings,
   type StateEvent,
 } from '../../../shared/protocol.ts';
 import { computeAchievements, emptyStats, type PlayerStats } from './achievements.ts';
-import { eventRules, randomSecret, randomWord, rollEvent, shuffle, type Rng } from './chaos.ts';
+import { eventRules, pick, randomSecret, randomWord, rollEvent, shuffle, type Rng } from './chaos.ts';
 import { cleanText, hasLink, isCrude, maskText } from './moderation.ts';
 import type { Recorder } from './recorder.ts';
 import { rankBy, scoreAnswers } from './scoring.ts';
@@ -15,7 +16,7 @@ export class GameError extends Error {
   constructor(readonly code: ErrorCode, readonly rule?: Rule) { super(code); }
 }
 
-export interface PickedQuestion { id: string; groupKey: string; text: string; category: Category }
+export interface PickedQuestion { id: string; groupKey: string; text: string; category: Category; fromRoom?: boolean }
 
 export interface RoomDeps {
   /** Sends one event to one player's phone, if it is connected. */
@@ -46,6 +47,9 @@ interface Round {
   duo: { ids: [string, string]; word: string } | null;
   answers: Answer[];
   votes: Map<string, string>;
+  /** The winning answer whose author the table is looking for */
+  guessAnswer: Answer | null;
+  guesses: Map<string, string>;
   results: RoundResults | null;
 }
 
@@ -55,7 +59,8 @@ const TRANSITIONS: Record<Phase, Phase[]> = {
   QUESTION_REVEAL: ['ANSWER_SUBMISSION', 'GAME_FINISHED'],
   ANSWER_SUBMISSION: ['ANSWER_REVEAL', 'RESULTS', 'GAME_FINISHED'],
   ANSWER_REVEAL: ['VOTING', 'GAME_FINISHED'],
-  VOTING: ['RESULTS', 'GAME_FINISHED'],
+  VOTING: ['GUESS_AUTHOR', 'RESULTS', 'GAME_FINISHED'],
+  GUESS_AUTHOR: ['RESULTS', 'GAME_FINISHED'],
   RESULTS: ['NEXT_ROUND', 'GAME_FINISHED'],
   NEXT_ROUND: ['QUESTION_REVEAL', 'GAME_FINISHED'],
   GAME_FINISHED: ['WAITING_FOR_PLAYERS'],
@@ -83,6 +88,11 @@ export class Room {
   private lastChaos: ChaosType | null = null;
   private lastCategory: string | null = null;
   private usedKeys = new Set<string>();
+  private own: { id: string; playerId: string; text: string }[] = [];
+  /** Rounds of this game that will use a question written by the players */
+  private ownRounds = new Set<number>();
+  private pendingReactions: Partial<Record<Reaction, number>> = {};
+  private reactionTimer: NodeJS.Timeout | null = null;
   private leaderboard: LeaderboardRow[] | null = null;
   private final: Omit<FinalResults, 'myStats'> | null = null;
   private best: FinalResults['bestAnswer'] = null;
@@ -158,7 +168,46 @@ export class Room {
   kick(byId: string, targetId: string) {
     this.requireHost(byId);
     if (byId === targetId || !this.players.has(targetId)) throw new GameError('BAD_REQUEST');
+    this.own = this.own.filter((q) => q.playerId !== targetId);
     this.leave(targetId);
+  }
+
+  // ------------------------------------------------------------- questions from the players
+
+  addQuestion(playerId: string, raw: string) {
+    this.mustGet(playerId);
+    if (!this.inLobby) throw new GameError('WRONG_PHASE');
+    if (this.own.filter((q) => q.playerId === playerId).length >= OWN_QUESTIONS_MAX) throw new GameError('QUESTION_LIMIT');
+    const text = cleanText(raw);
+    const same = this.own.some((q) => q.text.toLocaleLowerCase('ru') === text.toLocaleLowerCase('ru'));
+    if (text.length < OWN_QUESTION_MIN_LENGTH || text.length > OWN_QUESTION_MAX_LENGTH || same || isCrude(text) || hasLink(text)) {
+      throw new GameError('QUESTION_BAD');
+    }
+    this.own.push({ id: randomUUID(), playerId, text });
+    this.touch();
+    this.broadcast('lobby_updated');
+  }
+
+  removeQuestion(playerId: string, id: string) {
+    this.mustGet(playerId);
+    if (!this.inLobby) throw new GameError('WRONG_PHASE');
+    const q = this.own.find((x) => x.id === id);
+    if (!q || (q.playerId !== playerId && this.hostId !== playerId)) throw new GameError('BAD_REQUEST');
+    this.own = this.own.filter((x) => x !== q);
+    this.broadcast('lobby_updated');
+  }
+
+  /** Taps are pooled, so twenty excited thumbs cost five small packets a second. */
+  react(playerId: string, emoji: Reaction) {
+    this.mustGet(playerId);
+    if (!['ANSWER_REVEAL', 'GUESS_AUTHOR', 'RESULTS', 'GAME_FINISHED'].includes(this.phase)) return;
+    this.pendingReactions[emoji] = (this.pendingReactions[emoji] ?? 0) + 1;
+    this.reactionTimer ??= setTimeout(() => {
+      this.reactionTimer = null;
+      const batch = this.pendingReactions;
+      this.pendingReactions = {};
+      if (!this.closed) for (const p of this.online) this.deps.send(p.id, 'reactions', batch);
+    }, 200);
   }
 
   rename(playerId: string, nickname: string, avatar: string) {
@@ -250,11 +299,15 @@ export class Room {
     this.requireHost(playerId);
     if (!this.inLobby) throw new GameError('WRONG_PHASE');
     if (this.online.length < MIN_PLAYERS) throw new GameError('NOT_ENOUGH_PLAYERS');
+    // Own questions fill up to 60% of the rounds, in random places; the rest wait for the rematch
+    const { rounds } = this.settings;
+    const share = Math.min(this.own.length, Math.ceil(rounds * 0.6));
+    this.ownRounds = new Set(shuffle(Array.from({ length: rounds }, (_, i) => i + 1), this.rng).slice(0, share));
+    this.roundNo = 0;
     const question = this.drawQuestion();
     if (!question) throw new GameError('NO_QUESTIONS');
     this.touch();
     this.gameNumber += 1;
-    this.roundNo = 0;
     this.nextChaos = null;
     this.lastChaos = null;
     this.best = null;
@@ -311,7 +364,12 @@ export class Room {
 
   private get speed() { return this.settings.mode === 'SPEED'; }
 
-  private drawQuestion() {
+  private drawQuestion(): PickedQuestion | null {
+    if (this.ownRounds.has(this.roundNo + 1) && this.own.length) {
+      const own = pick(this.own, this.rng);
+      this.own = this.own.filter((x) => x !== own);
+      return { id: own.id, groupKey: own.id, text: own.text, category: 'random', fromRoom: true };
+    }
     const q = this.deps.nextQuestion(this.settings, this.usedKeys, this.lastCategory);
     if (q) {
       this.usedKeys.add(q.groupKey);
@@ -327,7 +385,7 @@ export class Room {
     const online = this.online;
     this.round = {
       id: randomUUID(), question, seed: Math.floor(this.rng() * 1e6), chaos,
-      secrets: new Map(), duo: null, answers: [], votes: new Map(), results: null,
+      secrets: new Map(), duo: null, answers: [], votes: new Map(), guessAnswer: null, guesses: new Map(), results: null,
     };
     if (this.settings.mode === 'SECRET_RULE') for (const p of online) this.secretOf(p.id);
     if (chaos?.type === 'SECRET_DUO' && online.length >= 2) {
@@ -399,7 +457,7 @@ export class Room {
   private openVoting() {
     // Long lists take longer to scroll through: one more second for every answer past twelve
     const extra = Math.max(0, this.round!.answers.length - 12);
-    this.go('VOTING', (this.speed ? 8 : 15) + extra, () => this.showResults());
+    this.go('VOTING', (this.speed ? 8 : 15) + extra, () => this.closeVoting());
     this.broadcast('voting_started');
     this.advanceIfEveryoneIsDone();
   }
@@ -415,6 +473,31 @@ export class Room {
     r.votes.set(playerId, answerId);
     this.touch();
     this.deps.recorder.voteCast({ roundId: r.id, voterId: playerId, answerId });
+    this.deps.send(playerId, 'lobby_updated', this.viewFor(playerId));
+    this.sendProgress();
+    this.advanceIfEveryoneIsDone();
+  }
+
+  private closeVoting() {
+    const r = this.round!;
+    for (const p of this.online) this.deps.send(p.id, 'voting_closed', { round: this.roundNo });
+    const authors = new Set(r.answers.map((a) => a.playerId));
+    const count = (a: Answer) => [...r.votes.values()].filter((v) => v === a.id).length;
+    const best = Math.max(0, ...r.answers.map(count));
+    if (!this.settings.guessAuthor || best === 0 || authors.size < GUESS_MIN_AUTHORS) return this.showResults();
+    r.guessAnswer = pick(r.answers.filter((a) => count(a) === best), this.rng);
+    this.go('GUESS_AUTHOR', this.speed ? 7 : 12, () => this.showResults());
+    this.broadcast('guess_started');
+  }
+
+  guess(playerId: string, suspectId: string) {
+    this.mustGet(playerId);
+    const r = this.round;
+    if (this.phase !== 'GUESS_AUTHOR' || !r) throw new GameError('WRONG_PHASE');
+    if (r.guesses.has(playerId)) throw new GameError('ALREADY_GUESSED');
+    if (suspectId === playerId || !r.answers.some((a) => a.playerId === suspectId)) throw new GameError('BAD_REQUEST');
+    r.guesses.set(playerId, suspectId);
+    this.touch();
     this.deps.send(playerId, 'lobby_updated', this.viewFor(playerId));
     this.sendProgress();
     this.advanceIfEveryoneIsDone();
@@ -437,22 +520,28 @@ export class Room {
       const group = this.present.filter((p) => (p.connected && this.canVote(p.id)) || r.votes.has(p.id));
       return { done: group.filter((p) => r.votes.has(p.id)).length, expected: group.length };
     }
+    if (this.phase === 'GUESS_AUTHOR') {
+      const group = this.present.filter((p) => p.connected || r.guesses.has(p.id));
+      return { done: group.filter((p) => r.guesses.has(p.id)).length, expected: group.length };
+    }
     return { done: 0, expected: 0 };
   }
 
+  private get waiting() { return ['ANSWER_SUBMISSION', 'VOTING', 'GUESS_AUTHOR'].includes(this.phase); }
+
   private advanceIfEveryoneIsDone() {
-    if (this.phase !== 'ANSWER_SUBMISSION' && this.phase !== 'VOTING') return;
+    if (!this.waiting) return;
     if (this.online.length === 0) return; // nobody is looking: let the timer run
     const { done, expected } = this.progress;
     if (done < expected) return;
     if (this.phase === 'ANSWER_SUBMISSION') this.closeSubmissions();
+    else if (this.phase === 'VOTING') this.closeVoting();
     else this.showResults();
   }
 
   private showResults() {
     const r = this.round!;
-    if (this.phase === 'VOTING') for (const p of this.online) this.deps.send(p.id, 'voting_closed', { round: this.roundNo });
-    const { expected } = this.progress;
+    const expected = this.present.filter((p) => (p.connected && this.canVote(p.id)) || r.votes.has(p.id)).length;
     const tally = r.answers.map((a) => ({ id: a.id, votes: [...r.votes.values()].filter((v) => v === a.id).length }));
     const scored = new Map(scoreAnswers(tally, {
       double: r.chaos?.type === 'DOUBLE_POINTS', chaosBonus: r.chaos?.type === 'CHAOS_BONUS',
@@ -467,6 +556,16 @@ export class Room {
       const did = (id: string) => r.answers.some((a) => a.playerId === id && !firstBrokenRule(a.text, [{ type: 'CONTAINS_WORD', word }]));
       duo = { playerIds: ids, word, success: ids.every(did) };
       if (duo.success) for (const id of ids) gains[id] = (gains[id] ?? 0) + DUO_BONUS_POINTS;
+    }
+
+    let guess: RoundResults['guess'] = null;
+    if (r.guessAnswer) {
+      const author = r.guessAnswer.playerId;
+      const real = [...r.guesses].filter(([id]) => id !== author);
+      const correctIds = real.filter(([, suspect]) => suspect === author).map(([id]) => id);
+      guess = { answerId: r.guessAnswer.id, correctIds, uncaught: real.length > 0 && !correctIds.length };
+      for (const id of correctIds) gains[id] = (gains[id] ?? 0) + GUESS_POINTS;
+      if (guess.uncaught) gains[author] = (gains[author] ?? 0) + UNCAUGHT_POINTS;
     }
 
     const roster = [...this.players.values()];
@@ -513,6 +612,7 @@ export class Room {
       silentPlayerIds: this.present.filter((p) => !r.answers.some((a) => a.playerId === p.id)).map((p) => p.id),
       duo,
       gains,
+      guess,
     };
     const last = this.roundNo >= this.settings.rounds;
     const seconds = r.answers.length === 0 ? 4 : Math.min(15, 9 + r.answers.length * 0.3) * (this.speed ? 0.65 : 1);
@@ -552,6 +652,7 @@ export class Room {
     this.closed = true;
     if (this.timer) clearTimeout(this.timer);
     if (this.hostTimer) clearTimeout(this.hostTimer);
+    if (this.reactionTimer) clearTimeout(this.reactionTimer);
     this.deps.recorder.roomChanged({ id: this.id, status: 'CLOSED' });
   }
 
@@ -566,7 +667,7 @@ export class Room {
   }
 
   private sendProgress() {
-    if (this.phase !== 'ANSWER_SUBMISSION' && this.phase !== 'VOTING') return;
+    if (!this.waiting) return;
     const progress = this.progress;
     for (const p of this.online) this.deps.send(p.id, 'round_progress', { rev: this.rev, ...progress });
   }
@@ -574,6 +675,19 @@ export class Room {
   broadcast(event: StateEvent) {
     this.rev += 1;
     for (const p of this.online) this.deps.send(p.id, event, this.viewFor(p.id));
+  }
+
+  private guessView(playerId: string): GuessView | null {
+    const r = this.round;
+    const a = r?.guessAnswer;
+    if (this.phase !== 'GUESS_AUTHOR' || !r || !a) return null;
+    const authors = new Set(r.answers.map((x) => x.playerId));
+    return {
+      label: a.label, text: a.text, votes: [...r.votes.values()].filter((v) => v === a.id).length,
+      // Join order, which says nothing about who wrote what
+      candidateIds: [...this.players.keys()].filter((id) => authors.has(id) && id !== playerId),
+      mine: a.playerId === playerId, picked: r.guesses.get(playerId) ?? null,
+    };
   }
 
   /** Authors, votes and other people's secrets are added only when the phase allows it. */
@@ -601,7 +715,7 @@ export class Room {
       phaseStartedAt: this.phaseStartedAt,
       phaseEndsAt: this.phaseEndsAt,
       progress: this.progress,
-      question: playing ? { text: r.question.text, category: r.question.category, seed: r.seed } : null,
+      question: playing ? { text: r.question.text, category: r.question.category, seed: r.seed, fromRoom: !!r.question.fromRoom } : null,
       chaos: phase === 'NEXT_ROUND' ? this.nextChaos : playing ? r.chaos : null,
       rules: writing ? this.rulesFor(playerId) : [],
       secret: writing && this.settings.mode === 'SECRET_RULE' ? this.secretOf(playerId) : null,
@@ -614,6 +728,12 @@ export class Room {
       revealStepMs: this.revealStepMs,
       myVote: showAnswers ? r.votes.get(playerId) ?? null : null,
       canVote: phase === 'VOTING' && this.canVote(playerId),
+      guess: this.guessView(playerId),
+      ownQuestions: {
+        total: this.own.length,
+        mine: this.own.filter((q) => q.playerId === playerId).map(({ id, text }) => ({ id, text })),
+        all: this.inLobby && playerId === this.hostId ? this.own.map(({ id, text }) => ({ id, text })) : null,
+      },
       results: phase === 'RESULTS' && r ? r.results : null,
       leaderboard: phase === 'RESULTS' || phase === 'NEXT_ROUND' ? this.leaderboard : null,
       final: phase === 'GAME_FINISHED' && this.final

@@ -15,15 +15,28 @@ export type ChaosType = (typeof CHAOS_TYPES)[number];
 
 export const PHASES = [
   'WAITING_FOR_PLAYERS', 'READY', 'QUESTION_REVEAL', 'ANSWER_SUBMISSION', 'ANSWER_REVEAL',
-  'VOTING', 'RESULTS', 'NEXT_ROUND', 'GAME_FINISHED',
+  'VOTING', 'GUESS_AUTHOR', 'RESULTS', 'NEXT_ROUND', 'GAME_FINISHED',
 ] as const;
 export type Phase = (typeof PHASES)[number];
 
 export const CATEGORIES = [
   'everyday', 'school', 'work', 'animals', 'technology', 'relationships',
-  'food', 'absurd', 'superpowers', 'fantasy', 'social', 'random',
+  'food', 'absurd', 'superpowers', 'fantasy', 'social', 'random', 'newyear',
 ] as const;
 export type Category = (typeof CATEGORIES)[number];
+
+/** Which categories a room draws from. Seasonal questions stay out of the mix. */
+export const THEMES = {
+  MIX: CATEGORIES.filter((c) => c !== 'newyear'),
+  NEW_YEAR: ['newyear'],
+  STUDENT: ['school', 'social', 'technology', 'relationships'],
+  WILD: ['absurd', 'superpowers', 'fantasy', 'random'],
+} as const satisfies Record<string, readonly Category[]>;
+export type Theme = keyof typeof THEMES;
+export const THEME_NAMES = Object.keys(THEMES) as [Theme, ...Theme[]];
+
+export const REACTIONS = ['😂', '🔥', '💀', '🍅', '👏'] as const;
+export type Reaction = (typeof REACTIONS)[number];
 
 export const ACHIEVEMENTS = [
   'FUNNIEST_PLAYER', 'MOST_CREATIVE', 'MOST_UNEXPECTED', 'COMEDY_MASTER', 'CROWD_FAVORITE', 'MOST_CONSISTENT',
@@ -45,6 +58,13 @@ export const ANSWER_SECONDS = [20, 30, 45, 60] as const;
 export const PLACE_POINTS = [100, 60, 30] as const;
 export const CHAOS_BONUS_POINTS = 50;
 export const DUO_BONUS_POINTS = 30;
+export const GUESS_POINTS = 20;
+export const UNCAUGHT_POINTS = 50;
+/** Fewer authors than this and the guess is a coin toss. */
+export const GUESS_MIN_AUTHORS = 3;
+export const OWN_QUESTIONS_MAX = 2;
+export const OWN_QUESTION_MIN_LENGTH = 5;
+export const OWN_QUESTION_MAX_LENGTH = 120;
 /** No 0/O, 1/I/L: codes get shouted across a room. */
 export const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 export const CODE_LENGTH = 6;
@@ -56,6 +76,9 @@ export interface Settings {
   chaosEvents: boolean;
   /** Ignored by SPEED, which always gives 10 seconds. */
   answerSeconds: number;
+  theme: Theme;
+  /** "Who wrote it?" after every vote */
+  guessAuthor: boolean;
 }
 
 /** A writing condition. The first five are checked by the server, the rest are on the player's honour. */
@@ -114,7 +137,22 @@ export interface RoundResults {
   silentPlayerIds: string[];
   duo: { playerIds: string[]; word: string; success: boolean } | null;
   gains: Record<string, number>;
+  /** correctIds: players who recognised the author. uncaught: somebody guessed and nobody was right. */
+  guess: { answerId: string; correctIds: string[]; uncaught: boolean } | null;
 }
+
+export interface GuessView {
+  label: string;
+  text: string;
+  votes: number;
+  /** Everybody who wrote something, minus the player looking at it */
+  candidateIds: string[];
+  /** The author taps a name too, so the table cannot spot who is idle. It never counts. */
+  mine: boolean;
+  picked: string | null;
+}
+
+export interface OwnQuestion { id: string; text: string }
 
 export interface LeaderboardRow {
   playerId: string;
@@ -154,7 +192,7 @@ export interface RoomView {
   phaseStartedAt: number;
   phaseEndsAt: number | null;
   progress: { done: number; expected: number };
-  question: { text: string; category: Category; seed: number } | null;
+  question: { text: string; category: Category; seed: number; fromRoom: boolean } | null;
   chaos: ChaosView | null;
   /** Rules this player must follow this round; private ones included. */
   rules: Rule[];
@@ -166,6 +204,13 @@ export interface RoomView {
   revealStepMs: number;
   myVote: string | null;
   canVote: boolean;
+  guess: GuessView | null;
+  ownQuestions: {
+    total: number;
+    mine: OwnQuestion[];
+    /** Only the host gets the full list, without names, to remove what should not be there. */
+    all: OwnQuestion[] | null;
+  };
   results: RoundResults | null;
   leaderboard: LeaderboardRow[] | null;
   final: FinalResults | null;
@@ -176,6 +221,7 @@ export type ErrorCode =
   | 'SESSION_INVALID' | 'NOT_IN_ROOM' | 'NOT_HOST' | 'NOT_ENOUGH_PLAYERS' | 'WRONG_PHASE'
   | 'ALREADY_SUBMITTED' | 'ALREADY_VOTED' | 'OWN_ANSWER' | 'ANSWER_NOT_FOUND' | 'ANSWER_EMPTY'
   | 'ANSWER_TOO_LONG' | 'ANSWER_LINK' | 'ANSWERS_SAME' | 'RULE_BROKEN' | 'NO_QUESTIONS' | 'KICKED'
+  | 'QUESTION_BAD' | 'QUESTION_LIMIT' | 'ALREADY_GUESSED'
   | 'SERVER_BUSY' | 'INTERNAL';
 
 export type Ack<T = undefined> = { ok: true; data: T } | { ok: false; error: ErrorCode; rule?: Rule };
@@ -195,6 +241,11 @@ export interface ClientToServer {
   start_game: (p: null, ack: (r: Ack) => void) => void;
   submit_answer: (p: { texts: string[] }, ack: (r: Ack) => void) => void;
   submit_vote: (p: { answerId: string }, ack: (r: Ack) => void) => void;
+  submit_guess: (p: { playerId: string }, ack: (r: Ack) => void) => void;
+  add_question: (p: { text: string }, ack: (r: Ack) => void) => void;
+  remove_question: (p: { id: string }, ack: (r: Ack) => void) => void;
+  /** Nothing to answer: extra taps are simply dropped. */
+  react: (p: { emoji: Reaction }) => void;
   play_again: (p: null, ack: (r: Ack) => void) => void;
   time_sync: (p: null, ack: (serverNow: number) => void) => void;
 }
@@ -202,7 +253,7 @@ export interface ClientToServer {
 /** Events that carry a fresh personal snapshot. */
 export const STATE_EVENTS = [
   'room_created', 'lobby_updated', 'game_started', 'question_started', 'submission_started',
-  'answers_revealed', 'voting_started', 'results_revealed', 'leaderboard_updated', 'game_finished',
+  'answers_revealed', 'voting_started', 'guess_started', 'results_revealed', 'leaderboard_updated', 'game_finished',
 ] as const;
 export type StateEvent = (typeof STATE_EVENTS)[number];
 
@@ -213,6 +264,8 @@ export type ServerToClient = { [K in StateEvent]: (state: RoomView) => void } & 
   voting_closed: (p: { round: number }) => void;
   chaos_event: (p: ChaosView) => void;
   round_progress: (p: { rev: number; done: number; expected: number }) => void;
+  /** Taps from the last fifth of a second, without names. */
+  reactions: (p: Partial<Record<Reaction, number>>) => void;
   error_message: (p: { error: ErrorCode }) => void;
 };
 

@@ -5,7 +5,7 @@ import { AVATARS, STATE_EVENTS } from '../../shared/protocol.ts';
 import { createApp } from '../src/app.ts';
 import { config, type Config } from '../src/config.ts';
 
-export const SETTINGS: Settings = { language: 'en', mode: 'CLASSIC', rounds: 5, chaosEvents: false, answerSeconds: 20 };
+export const SETTINGS: Settings = { language: 'en', mode: 'CLASSIC', rounds: 5, chaosEvents: false, answerSeconds: 20, theme: 'MIX', guessAuthor: false };
 
 export async function startServer(overrides: Partial<Config> = {}) {
   const app = await createApp({

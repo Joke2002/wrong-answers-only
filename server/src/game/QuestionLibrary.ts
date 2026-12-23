@@ -1,4 +1,4 @@
-import type { Settings } from '../../../shared/protocol.ts';
+import { THEMES, type Category, type Settings } from '../../../shared/protocol.ts';
 import type { QuestionInput, QuestionRow, QuestionStore } from '../db/questions.ts';
 import type { PickedQuestion } from './Room.ts';
 import { pick } from './chaos.ts';
@@ -39,8 +39,9 @@ export class QuestionLibrary {
   }
 
   /** No repeats in a room until everything suitable has been asked, and no category twice in a row. */
-  next({ language, mode }: Settings, used: Set<string>, lastCategory: string | null): PickedQuestion | null {
-    const suitable = this.rows.filter((r) => r.isActive && r.language === language && (!r.modes.length || r.modes.includes(mode)));
+  next({ language, mode, theme }: Settings, used: Set<string>, lastCategory: string | null): PickedQuestion | null {
+    const themed: readonly Category[] = THEMES[theme];
+    const suitable = this.rows.filter((r) => r.isActive && themed.includes(r.category) && r.language === language && (!r.modes.length || r.modes.includes(mode)));
     if (!suitable.length) return null;
     let fresh = suitable.filter((r) => !used.has(r.groupKey));
     if (!fresh.length) {

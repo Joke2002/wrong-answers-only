@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import {
-  STATE_EVENTS, type Ack, type ClientToServer, type ErrorCode, type JoinData, type RoomView, type Rule, type ServerToClient, type Settings,
+  STATE_EVENTS, type Ack, type ClientToServer, type ErrorCode, type JoinData, type Reaction, type RoomView, type Rule, type ServerToClient, type Settings,
 } from '../../../shared/protocol.ts';
 import { getPrefs, read, setPrefs, write } from './prefs.ts';
 import { go } from './router.ts';
@@ -96,6 +96,10 @@ socket.on('round_progress', ({ rev, done, expected }) => {
 });
 socket.on('player_joined', (p) => { sfx.playerJoined(); toast({ joined: `${p.avatar} ${p.nickname}` }); });
 socket.on('player_left', (p) => toast({ left: p.nickname }));
+/** Reactions skip the store: they are confetti, not state. */
+const reactionListeners = new Set<(batch: Partial<Record<Reaction, number>>) => void>();
+export const onReactions = (l: (batch: Partial<Record<Reaction, number>>) => void) => { reactionListeners.add(l); return () => { reactionListeners.delete(l); }; };
+socket.on('reactions', (batch) => reactionListeners.forEach((l) => l(batch)));
 socket.on('voting_closed', () => sfx.votingDone());
 socket.on('chaos_event', () => sfx.chaos());
 socket.on('error_message', ({ error }) => {
@@ -150,6 +154,10 @@ export const actions = {
   kick: (playerId: string) => act('kick_player', { playerId }),
   start: () => act('start_game'),
   playAgain: () => act('play_again'),
+  guess: (playerId: string) => act('submit_guess', { playerId }),
+  addQuestion: (text: string) => act('add_question', { text }),
+  removeQuestion: (id: string) => act('remove_question', { id }),
+  react: (emoji: Reaction) => { if (socket.connected) socket.emit('react', { emoji }); },
   async answer(texts: string[]) { const ok = await act('submit_answer', { texts }); if (ok) sfx.submitted(); return ok; },
   async vote(answerId: string) { const ok = await act('submit_vote', { answerId }); if (ok) sfx.submitted(); return ok; },
 };

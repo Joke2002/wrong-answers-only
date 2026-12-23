@@ -2,6 +2,7 @@ import { animate, motion } from 'framer-motion';
 import { useEffect, useState } from 'react';
 import type { LeaderboardRow, ResultAnswer, RoomView } from '../../../shared/protocol.ts';
 import { Confetti } from '../components/Confetti.tsx';
+import { Reactions } from '../components/Reactions.tsx';
 import { Mascot } from '../components/Mascot.tsx';
 import { Avatar, Slip, nameOf, playerOf } from '../components/ui.tsx';
 import { ruleText, useT } from '../lib/i18n.ts';
@@ -32,7 +33,8 @@ export function Results({ room }: { room: RoomView }) {
   }
   const rest = r.answers.filter((a) => a.place !== 1);
   return (
-    <div className="flex-1 pb-4">
+    <div className="flex flex-1 flex-col pb-1">
+      <div className="flex-1">
       {winners.length ? (
         <>
           <Confetti />
@@ -41,6 +43,12 @@ export function Results({ room }: { room: RoomView }) {
         </>
       ) : (
         <div className="flex items-center gap-3"><Mascot mood="sad" className="w-24 flex-none" /><div><h1 className="text-2xl font-black leading-tight">{t('no_votes')}</h1><p className="text-lg">{t('no_votes_sub')}</p></div></div>
+      )}
+      {r.guess && (r.guess.uncaught || r.guess.correctIds.length > 0) && (
+        <motion.p initial={{ opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }} transition={{ delay: 0.9, type: 'spring', stiffness: 300, damping: 16 }}
+          className="mt-3 rounded-2xl bg-yellow px-4 py-3 font-extrabold leading-snug">
+          🕵️ {r.guess.correctIds.length ? t('guess_right', { names: r.guess.correctIds.map((id) => nameOf(room.players, id)).join(', ') }) : r.guess.uncaught ? t('guess_none') : ''}
+        </motion.p>
       )}
       {r.duo && (
         <p className="mt-3 rounded-2xl bg-navy px-4 py-3 font-bold text-white">
@@ -59,6 +67,8 @@ export function Results({ room }: { room: RoomView }) {
         </ul>
         {r.silentPlayerIds.length > 0 && <p className="mt-3 font-medium">{t('silent', { names: r.silentPlayerIds.map((id) => nameOf(room.players, id)).join(', ') })}</p>}
       </motion.div>
+      </div>
+      <Reactions />
     </div>
   );
 }

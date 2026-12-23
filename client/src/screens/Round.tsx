@@ -2,8 +2,9 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { useEffect, useRef, useState } from 'react';
 import { ANSWER_MAX, ruleHolds, type RoomView } from '../../../shared/protocol.ts';
 import { MODE_ICON } from '../components/forms.tsx';
+import { Reactions } from '../components/Reactions.tsx';
 import { Mascot, Scene } from '../components/Mascot.tsx';
-import { Slip, nameOf } from '../components/ui.tsx';
+import { Avatar, Slip, nameOf, playerOf } from '../components/ui.tsx';
 import { ruleText, useT, type Key } from '../lib/i18n.ts';
 import { actions, useElapsed } from '../lib/net.ts';
 import { sfx } from '../lib/sound.ts';
@@ -53,6 +54,7 @@ export function Question({ room }: { room: RoomView }) {
             transition={{ delay: 0.15 + i * 0.07, type: 'spring', stiffness: 380, damping: 18 }}>{w}&nbsp;</motion.span>
         ))}
       </h1>
+      {q.fromRoom && <p className="w-fit rounded-2xl bg-yellow px-4 py-2 text-lg font-extrabold text-navy">✍️ {t('own_badge')}</p>}
       <ChaosCard room={room} />
       <Private room={room} />
       {mode !== 'CLASSIC' && !room.secret && <p className="text-lg font-semibold">{MODE_ICON[mode]} {t(`modeh_${mode}`)}</p>}
@@ -157,7 +159,7 @@ export function Reveal({ room }: { room: RoomView }) {
       <h1 className="text-xl font-bold leading-tight text-white/90">{room.question!.text}</h1>
       <div className="flex flex-1 items-center justify-center py-5 [perspective:1100px]">
         <AnimatePresence mode="popLayout" initial={true}>
-          <motion.div key={a.id} className="slip flex min-h-[44vh] w-full flex-col items-center justify-center p-6 text-center"
+          <motion.div key={a.id} className="slip flex min-h-[38vh] w-full flex-col items-center justify-center p-6 text-center"
             initial={{ rotateY: i % 2 ? 110 : -110, x: i % 2 ? 140 : -140, opacity: 0 }}
             animate={{ rotateY: 0, x: 0, opacity: 1, rotate: [2, -2, 1.2, -1][i % 4] }}
             exit={{ y: -500, rotate: i % 2 ? 24 : -24, opacity: 0 }}
@@ -170,6 +172,7 @@ export function Reveal({ room }: { room: RoomView }) {
       <div className="flex gap-1" role="img" aria-label={t('reveal_count', { n: i + 1, m: answers.length })}>
         {answers.map((x, j) => <span key={x.id} className={`h-2.5 flex-1 rounded-full ${j <= i ? 'bg-yellow' : 'bg-white/20'}`} />)}
       </div>
+      <Reactions behind />
     </div>
   );
 }
@@ -207,6 +210,36 @@ export function Vote({ room }: { room: RoomView }) {
         )}
         <Progress room={room} />
       </div>
+    </div>
+  );
+}
+
+export function Guess({ room }: { room: RoomView }) {
+  const t = useT();
+  const g = room.guess!;
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="flex flex-1 flex-col">
+      <h1 className="mb-4 text-[clamp(1.9rem,9vw,2.4rem)] font-black leading-none">🕵️ {t('guess_title')}</h1>
+      <motion.div initial={{ scale: 1.6, rotate: 8, opacity: 0 }} animate={{ scale: 1, rotate: -1.5, opacity: 1 }} transition={{ type: 'spring', stiffness: 320, damping: 17 }}>
+        <Slip text={g.text} label={g.label}><p className="mt-1 text-right font-sans font-bold">{t('votes_n', { n: g.votes })}</p></Slip>
+      </motion.div>
+      {g.mine && !g.picked && <p className="mt-4 rounded-2xl bg-coral px-4 py-3 text-lg font-extrabold leading-snug text-navy">🤫 {t('guess_mine')}</p>}
+      <div className="mt-4 grid flex-1 grid-cols-2 content-start gap-2.5" role="radiogroup" aria-label={t('guess_title')}>
+        {g.candidateIds.map((id) => {
+          const p = playerOf(room.players, id);
+          const on = g.picked === id;
+          return (
+            <button key={id} type="button" role="radio" aria-checked={on} disabled={busy || !!g.picked}
+              onClick={async () => { sfx.tap(); setBusy(true); await actions.guess(id); setBusy(false); }}
+              className={`flex min-h-16 items-center gap-2.5 rounded-2xl p-2 text-left transition-[opacity,transform] active:scale-95 ${on ? 'bg-yellow text-navy' : 'bg-white/15'} ${g.picked && !on ? 'opacity-45' : ''}`}>
+              <Avatar emoji={p?.avatar ?? '🦊'} size="2.7rem" /><b className="min-w-0 flex-1 truncate text-lg">{p?.nickname}</b>
+            </button>
+          );
+        })}
+      </div>
+      {g.picked && <p className="pt-4 text-center text-2xl font-black" role="status">{t(g.mine ? 'guess_decoy_done' : 'guess_done')}</p>}
+      <Progress room={room} />
     </div>
   );
 }

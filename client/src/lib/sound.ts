@@ -64,6 +64,7 @@ export const sfx = {
   newRound: () => { play([{ f: 196, to: 784, len: 0.28, type: 'sawtooth', vol: 0.14 }]); play([{ f: 784, at: 0.26 }, { f: 988, at: 0.36 }]); },
   card: () => noise(0, 0.12, 0.35, 2400),
   votingStarted: () => { run([659, 659, 880], 0.11, { len: 0.1, type: 'square', vol: 0.16 }); buzz([40, 40, 40]); },
+  mystery: () => play([{ f: 220, len: 0.3, type: 'sawtooth', vol: 0.12 }, { f: 262, at: 0.22, len: 0.3, type: 'sawtooth', vol: 0.12 }, { f: 311, at: 0.44, len: 0.55, type: 'sawtooth', vol: 0.13 }]),
   votingDone: () => play([{ f: 880, to: 330, len: 0.25, vol: 0.25 }]),
   drumroll: () => { for (let i = 0; i < 16; i++) noise(i * 0.075, 0.07, 0.12 + i * 0.013, 420); },
   winner: () => {

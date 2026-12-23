@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { useState } from 'react';
-import { MIN_PLAYERS, type PlayerView, type RoomView } from '../../../shared/protocol.ts';
+import { MIN_PLAYERS, OWN_QUESTIONS_MAX, OWN_QUESTION_MAX_LENGTH, OWN_QUESTION_MIN_LENGTH, type OwnQuestion, type PlayerView, type RoomView } from '../../../shared/protocol.ts';
 import { IdentityFields, MODE_ICON, SettingsFields } from '../components/forms.tsx';
 import { QR, useJoinUrl } from '../components/QR.tsx';
 import { Avatar, Confirm, Sheet, SoundButton, nameOf } from '../components/ui.tsx';
@@ -13,7 +13,7 @@ export function Lobby({ room }: { room: RoomView }) {
   const t = useT();
   const prefs = usePrefs();
   const url = useJoinUrl(room.code);
-  const [sheet, setSheet] = useState<'settings' | 'leave' | 'me' | null>(null);
+  const [sheet, setSheet] = useState<'settings' | 'leave' | 'me' | 'questions' | null>(null);
   const [kicking, setKicking] = useState<PlayerView | null>(null);
   const [copied, setCopied] = useState(false);
   const me = room.players.find((p) => p.id === room.meId)!;
@@ -69,10 +69,17 @@ export function Lobby({ room }: { room: RoomView }) {
         <span className="min-w-0 flex-1 leading-snug">
           <b className="text-lg">{t(`mode_${s.mode}`)}</b>
           <span className="block text-white/85">
-            {LANG_NAMES[s.language]}, {t('rounds').toLowerCase()}: {s.rounds}{s.chaosEvents ? `, ${t('chaos_on').toLowerCase()}` : ''}
+            {t(`theme_${s.theme}`)}, {LANG_NAMES[s.language]}, {t('rounds').toLowerCase()}: {s.rounds}{s.chaosEvents ? `, ${t('chaos_on').toLowerCase()}` : ''}
           </span>
         </span>
         {isHost && <span className="text-2xl" aria-hidden="true">⚙️</span>}
+      </button>
+
+      <button onClick={() => setSheet('questions')} className="mt-3 flex w-full items-center gap-3 rounded-3xl bg-yellow p-4 text-left text-navy">
+        <span className="text-3xl" aria-hidden="true">✍️</span>
+        <span className="min-w-0 flex-1 leading-snug"><b className="text-lg font-extrabold">{t('own_title')}</b>
+          <span className="block font-medium">{room.ownQuestions.total ? t('own_count', { n: room.ownQuestions.total }) : t('own_hint')}</span></span>
+        <span className="text-3xl font-black" aria-hidden="true">+</span>
       </button>
 
       <div className="mb-2 mt-5 flex items-baseline justify-between">
@@ -123,6 +130,7 @@ export function Lobby({ room }: { room: RoomView }) {
           <button className="btn" onClick={() => setSheet(null)}>{t('close')}</button>
         </div>
       </Sheet>
+      <Sheet open={sheet === 'questions'} onClose={() => setSheet(null)} title={t('own_title')}><OwnQuestions room={room} onClose={() => setSheet(null)} /></Sheet>
       <Sheet open={sheet === 'me'} onClose={() => setSheet(null)} title={t('profile')}>
         <div className="grid gap-6">
           <IdentityFields nickname={prefs.nickname} avatar={prefs.avatar} onChange={setPrefs} />
@@ -133,5 +141,52 @@ export function Lobby({ room }: { room: RoomView }) {
       <Confirm open={!!kicking} title={t('kick_q', { name: kicking?.nickname ?? '' })} yes={t('kick')} no={t('cancel')} onNo={() => setKicking(null)}
         onYes={() => { void actions.kick(kicking!.id); setKicking(null); }} />
     </>
+  );
+}
+
+function OwnQuestions({ room, onClose }: { room: RoomView; onClose: () => void }) {
+  const t = useT();
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const { mine, all } = room.ownQuestions;
+  const full = mine.length >= OWN_QUESTIONS_MAX;
+  const add = async () => {
+    setBusy(true);
+    if (await actions.addQuestion(text)) { sfx.submitted(); setText(''); }
+    setBusy(false);
+  };
+  const others = all?.filter((q) => !mine.some((m) => m.id === q.id)) ?? [];
+  return (
+    <div className="grid gap-4">
+      <p className="text-lg">{t('own_hint')}</p>
+      {full ? <p className="rounded-2xl bg-violet px-4 py-3 text-lg font-bold">✓ {t('own_full')}</p> : (
+        <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); void add(); }}>
+          <textarea className="field" rows={2} maxLength={OWN_QUESTION_MAX_LENGTH} value={text} placeholder={t('own_ph')} aria-label={t('own_add')}
+            onChange={(e) => setText(e.target.value.replace(/\n/g, ' '))} />
+          <button className="btn btn-coral" disabled={busy || text.trim().length < OWN_QUESTION_MIN_LENGTH}>{t('own_add')}</button>
+        </form>
+      )}
+      {mine.length > 0 && <QuestionList title={t('own_mine')} list={mine} />}
+      {others.length > 0 && <QuestionList title={t('own_all')} hint={t('own_all_hint')} list={others} />}
+      <button className="btn btn-violet" onClick={onClose}>{t('close')}</button>
+    </div>
+  );
+}
+
+function QuestionList({ title, hint, list }: { title: string; hint?: string; list: OwnQuestion[] }) {
+  const t = useT();
+  return (
+    <section>
+      <h3 className="text-lg font-extrabold">{title}</h3>
+      {hint && <p className="text-white/85">{hint}</p>}
+      <ul className="mt-2 grid gap-2">
+        {list.map((q) => (
+          <li key={q.id} className="flex items-center gap-3 rounded-2xl bg-white/12 p-2.5 pl-4">
+            <span className="min-w-0 flex-1 break-words font-medium">{q.text}</span>
+            <button className="icon-btn !h-11 !w-11 text-base" aria-label={t('own_delete', { text: q.text })} onClick={() => void actions.removeQuestion(q.id)}>✕</button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

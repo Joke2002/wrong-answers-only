@@ -7,14 +7,14 @@ import { actions } from '../lib/net.ts';
 import { sfx } from '../lib/sound.ts';
 import { Final } from './Final.tsx';
 import { Lobby } from './Lobby.tsx';
-import { AnswerForm, Question, Reveal, Vote } from './Round.tsx';
+import { AnswerForm, Guess, Question, Reveal, Vote } from './Round.tsx';
 import { Board, Results } from './Results.tsx';
 
 /** The colour of every phone tells the table what is going on, even upside down. */
 const FLOOD: Record<Phase, [color: string, light: boolean]> = {
   WAITING_FOR_PLAYERS: ['#3b12a8', false], READY: ['#3b12a8', false],
   QUESTION_REVEAL: ['#6d28f0', false], ANSWER_SUBMISSION: ['#ffd21f', true], ANSWER_REVEAL: ['#170b3f', false],
-  VOTING: ['#ff6b57', true], RESULTS: ['#27e0ee', true], NEXT_ROUND: ['#3b12a8', false], GAME_FINISHED: ['#ffd21f', true],
+  VOTING: ['#ff6b57', true], GUESS_AUTHOR: ['#170b3f', false], RESULTS: ['#27e0ee', true], NEXT_ROUND: ['#3b12a8', false], GAME_FINISHED: ['#ffd21f', true],
 };
 
 export function RoomScreen({ room }: { room: RoomView }) {
@@ -27,6 +27,7 @@ export function RoomScreen({ room }: { room: RoomView }) {
     if (previous.current !== null && previous.current !== phase) {
       if (phase === 'QUESTION_REVEAL') sfx.newRound();
       if (phase === 'VOTING') sfx.votingStarted();
+      if (phase === 'GUESS_AUTHOR') sfx.mystery();
       if (phase === 'GAME_FINISHED') sfx.finale();
     }
     previous.current = phase;
@@ -52,6 +53,7 @@ export function RoomScreen({ room }: { room: RoomView }) {
   else if (phase === 'ANSWER_SUBMISSION') body = <AnswerForm room={room} />;
   else if (phase === 'ANSWER_REVEAL') body = <Reveal room={room} />;
   else if (phase === 'VOTING') body = <Vote room={room} />;
+  else if (phase === 'GUESS_AUTHOR') body = <Guess room={room} />;
   else if (phase === 'RESULTS') body = <Results room={room} />;
   else if (phase === 'NEXT_ROUND') body = <Board room={room} />;
   else body = <Final room={room} />;
@@ -74,7 +76,7 @@ export function RoomScreen({ room }: { room: RoomView }) {
 function GameBar({ room }: { room: RoomView }) {
   const t = useT();
   const [leaving, setLeaving] = useState(false);
-  const timed = room.phase === 'ANSWER_SUBMISSION' || room.phase === 'VOTING';
+  const timed = room.phase === 'ANSWER_SUBMISSION' || room.phase === 'VOTING' || room.phase === 'GUESS_AUTHOR';
   return (
     <header className="mb-3 flex flex-none items-center gap-2.5">
       {timed && room.phaseEndsAt

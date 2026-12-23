@@ -1,6 +1,7 @@
 import { motion } from 'framer-motion';
 import type { AchievementType, RoomView } from '../../../shared/protocol.ts';
 import { Confetti } from '../components/Confetti.tsx';
+import { Reactions } from '../components/Reactions.tsx';
 import { Mascot } from '../components/Mascot.tsx';
 import { Avatar, SoundButton, nameOf, playerOf } from '../components/ui.tsx';
 import { useT } from '../lib/i18n.ts';
@@ -69,6 +70,7 @@ export function Final({ room }: { room: RoomView }) {
           : <p className="text-center text-lg font-bold">{t('again_wait', { name: nameOf(room.players, room.hostId) })}</p>}
         <button className="btn btn-white" onClick={() => void actions.leave()}>{t('go_home')}</button>
       </div>
+      <Reactions />
     </>
   );
 }
